@@ -1,23 +1,39 @@
+
+--==================================================
+--              JS LIKE BETA
+--==================================================
+
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 local CoreGui = game:GetService("CoreGui")
 
 local Config = {
-    AimEnabled = false,  -- CORREGIDO: Empieza desactivado     
-    FOVSize = 150,             
-    ShowFOV = false,          
-    Whitelist = {},       
-    UILocked = false,
-    SpyEnabled = false 
+    AimEnabled = false,
+    FOVSize = 150,
+    ShowFOV = false,
+    Whitelist = {},
+    SpyEnabled = false
 }
 
 local LookActive = false
 local currentLookTarget = nil
-local DropdownConnections = {}
-local SpyConnections = {} 
+local SpyTags = {}
+local SpyConnections = {}
+
+local RED = Color3.fromRGB(255, 35, 45)
+local GREEN = Color3.fromRGB(40, 255, 100)
+local BLACK = Color3.fromRGB(0, 0, 0)
+local DARK = Color3.fromRGB(15, 15, 17)
+local PANEL = Color3.fromRGB(23, 23, 26)
+
+--==================================================
+--              GUI PRINCIPAL
+--==================================================
 
 if CoreGui:FindFirstChild("JsLikeBetaMenu") then
     CoreGui.JsLikeBetaMenu:Destroy()
@@ -28,483 +44,936 @@ ScreenGui.Name = "JsLikeBetaMenu"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.DisplayOrder = 9999
-ScreenGui.IgnoreGuiInset = true -- CORRECCIÓN CRUCIAL: Centra todo ignorando el desfase de Roblox
+ScreenGui.IgnoreGuiInset = true
 ScreenGui.Parent = CoreGui
 
--- PUNTITO CENTRAL (REFERENCIA DE MIRA - CORREGIDO A 4x4)
+local function corner(object, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius)
+    c.Parent = object
+    return c
+end
+
+local function stroke(object, color, thickness)
+    local s = Instance.new("UIStroke")
+    s.Color = color
+    s.Thickness = thickness
+    s.Parent = object
+    return s
+end
+
+local function tween(object, properties, duration)
+    TweenService:Create(
+        object,
+        TweenInfo.new(
+            duration or 0.2,
+            Enum.EasingStyle.Quad,
+            Enum.EasingDirection.Out
+        ),
+        properties
+    ):Play()
+end
+
+--==================================================
+--              ARRASTRE
+--==================================================
+
+local function makeDraggable(gui, handle)
+    local dragging = false
+    local dragInput
+    local dragStart
+    local startPosition
+
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+            dragging = true
+            dragInput = input
+            dragStart = input.Position
+            startPosition = gui.Position
+
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    dragInput = nil
+                end
+            end)
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if not dragging then return end
+
+        local validInput =
+            input == dragInput
+            or (
+                dragInput
+                and dragInput.UserInputType == Enum.UserInputType.MouseButton1
+                and input.UserInputType == Enum.UserInputType.MouseMovement
+            )
+
+        if validInput then
+            local delta = input.Position - dragStart
+
+            gui.Position = UDim2.new(
+                startPosition.X.Scale,
+                startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale,
+                startPosition.Y.Offset + delta.Y
+            )
+        end
+    end)
+end
+
+--==================================================
+--              FOV Y PUNTO CENTRAL
+--==================================================
+
 local CenterDot = Instance.new("Frame")
-CenterDot.Name = "CenterDot"
 CenterDot.AnchorPoint = Vector2.new(0.5, 0.5)
-CenterDot.Position = UDim2.new(0.5, 0, 0.5, 0)
-CenterDot.Size = UDim2.new(0, 4, 0, 4) -- Ajustado a 4x4 píxeles como pediste
-CenterDot.BackgroundColor3 = Color3.fromRGB(0, 0, 0) 
+CenterDot.Position = UDim2.fromScale(0.5, 0.5)
+CenterDot.Size = UDim2.fromOffset(4, 4)
+CenterDot.BackgroundColor3 = BLACK
 CenterDot.BorderSizePixel = 0
 CenterDot.Visible = false
 CenterDot.Parent = ScreenGui
+corner(CenterDot, 10)
+stroke(CenterDot, RED, 1)
 
-Instance.new("UICorner", CenterDot).CornerRadius = UDim.new(1, 0) 
-
-local DotStroke = Instance.new("UIStroke")
-DotStroke.Color = Color3.fromRGB(255, 30, 30) 
-DotStroke.Thickness = 1
-DotStroke.Parent = CenterDot
-
--- Capa Base FOV: Sombra Negra
 local FOVCircleBlack = Instance.new("Frame")
-FOVCircleBlack.Name = "FOVCircleBlack"
 FOVCircleBlack.AnchorPoint = Vector2.new(0.5, 0.5)
-FOVCircleBlack.Position = UDim2.new(0.5, 0, 0.5, 0)
+FOVCircleBlack.Position = UDim2.fromScale(0.5, 0.5)
 FOVCircleBlack.BackgroundTransparency = 1
 FOVCircleBlack.Visible = false
 FOVCircleBlack.Parent = ScreenGui
-Instance.new("UICorner", FOVCircleBlack).CornerRadius = UDim.new(1, 0)
+corner(FOVCircleBlack, 1000)
+stroke(FOVCircleBlack, BLACK, 3.5)
 
-local StrokeBlack = Instance.new("UIStroke")
-StrokeBlack.Color = Color3.fromRGB(0, 0, 0)
-StrokeBlack.Thickness = 3.5
-StrokeBlack.Parent = FOVCircleBlack
-
--- Capa Superior FOV: Línea Neón Roja
 local FOVCircleRed = Instance.new("Frame")
-FOVCircleRed.Name = "FOVCircleRed"
 FOVCircleRed.AnchorPoint = Vector2.new(0.5, 0.5)
-FOVCircleRed.Position = UDim2.new(0.5, 0, 0.5, 0)
+FOVCircleRed.Position = UDim2.fromScale(0.5, 0.5)
 FOVCircleRed.BackgroundTransparency = 1
 FOVCircleRed.Visible = false
 FOVCircleRed.Parent = ScreenGui
-Instance.new("UICorner", FOVCircleRed).CornerRadius = UDim.new(1, 0)
-
-local StrokeRed = Instance.new("UIStroke")
-StrokeRed.Color = Color3.fromRGB(255, 30, 30)
-StrokeRed.Thickness = 1.5
-StrokeRed.Parent = FOVCircleRed
+corner(FOVCircleRed, 1000)
+stroke(FOVCircleRed, RED, 1.5)
 
 local function updateFOVVisual()
     local diameter = Config.FOVSize * 2
-    
-    FOVCircleBlack.Size = UDim2.new(0, diameter, 0, diameter)
+
+    FOVCircleBlack.Size = UDim2.fromOffset(diameter, diameter)
+    FOVCircleRed.Size = UDim2.fromOffset(diameter, diameter)
+
     FOVCircleBlack.Visible = Config.ShowFOV
-    
-    FOVCircleRed.Size = UDim2.new(0, diameter, 0, diameter)
     FOVCircleRed.Visible = Config.ShowFOV
-    
     CenterDot.Visible = Config.ShowFOV
 end
 
-local function makeMobileDraggable(gui)
-    local dragging, dragStart, startPos
-    gui.InputBegan:Connect(function(input)
-        if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and not Config.UILocked then
-            dragging = true
-            dragStart = input.Position
-            startPos = gui.Position
-        end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and not Config.UILocked and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            gui.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end)
-    gui.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-end
+--==================================================
+--              BOTONES FLOTANTES
+--==================================================
 
--- Botones circulares
-local function createCircularButton(name, pos, text)
+local function createCircularButton(name, position, size, text)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, 55, 0, 55)
-    btn.Position = pos
-    btn.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+    btn.Name = name
+    btn.Size = UDim2.fromOffset(size, size)
+    btn.Position = position
+    btn.BackgroundColor3 = DARK
     btn.Text = text
-    btn.TextColor3 = Color3.fromRGB(255, 50, 50)
-    btn.TextSize = 18
+    btn.TextColor3 = RED
+    btn.TextSize = 17
     btn.Font = Enum.Font.GothamBold
+    btn.AutoButtonColor = false
     btn.Active = true
     btn.Parent = ScreenGui
 
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(1, 0) 
-    corner.Parent = btn
+    corner(btn, size)
+    stroke(btn, RED, 1.7)
 
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(255, 0, 0)
-    stroke.Thickness = 1.5
-    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    stroke.Parent = btn
+    makeDraggable(btn, btn)
 
-    makeMobileDraggable(btn)
     return btn
 end
 
-local MainToggleButton = createCircularButton("Js", UDim2.new(0, 20, 0, 150), "Js")
-local LookButton = createCircularButton("Look", UDim2.new(0, 20, 0, 220), "Look")
+local MainToggleButton = createCircularButton(
+    "MainButton",
+    UDim2.new(0, 20, 0, 150),
+    58,
+    "Js"
+)
 
-LookButton.Size = UDim2.new(0, 60, 0, 60)
-LookButton.Visible = false -- CORREGIDO: Empieza totalmente oculto en la ejecución
+local LookButton = createCircularButton(
+    "LookButton",
+    UDim2.new(0, 20, 0, 225),
+    62,
+    "Look"
+)
 
--- Panel Principal
+LookButton.Visible = false
+
+--==================================================
+--              PANEL PRINCIPAL
+--==================================================
+
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 340, 0, 310) 
-MainFrame.Position = UDim2.new(0.5, -170, 0.5, -155)
-MainFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
-MainFrame.BackgroundTransparency = 0.05
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.fromOffset(300, 320)
+MainFrame.Position = UDim2.new(0.5, -150, 0.5, -160)
+MainFrame.BackgroundColor3 = DARK
 MainFrame.BorderSizePixel = 0
 MainFrame.Visible = false
 MainFrame.Parent = ScreenGui
 
-Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 12)
+corner(MainFrame, 12)
+stroke(MainFrame, RED, 2)
 
-local PanelStroke = Instance.new("UIStroke")
-PanelStroke.Color = Color3.fromRGB(230, 0, 0)
-PanelStroke.Thickness = 2
-PanelStroke.Parent = MainFrame
-
--- Barra superior
 local TabBar = Instance.new("Frame")
-TabBar.Size = UDim2.new(1, 0, 0, 40)
-TabBar.BackgroundColor3 = Color3.fromRGB(20, 5, 5)
+TabBar.Size = UDim2.new(1, 0, 0, 48)
+TabBar.BackgroundColor3 = Color3.fromRGB(25, 12, 14)
 TabBar.BorderSizePixel = 0
 TabBar.Parent = MainFrame
-Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 12)
-
-local LineFix = Instance.new("Frame")
-LineFix.Size = UDim2.new(1, 0, 0, 10)
-LineFix.Position = UDim2.new(0, 0, 1, -10)
-LineFix.BackgroundColor3 = Color3.fromRGB(20, 5, 5)
-LineFix.BorderSizePixel = 0
-LineFix.Parent = TabBar
+corner(TabBar, 11)
 
 local TitleLabel = Instance.new("TextLabel")
-TitleLabel.Size = UDim2.new(1, 0, 1, 0)
-TitleLabel.Position = UDim2.new(0, 15, 0, 0)
+TitleLabel.Size = UDim2.new(1, -60, 0, 23)
+TitleLabel.Position = UDim2.fromOffset(14, 4)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "Js Like Beta  //  Panel"
-TitleLabel.TextColor3 = Color3.fromRGB(255, 60, 60)
-TitleLabel.TextSize = 14
+TitleLabel.Text = "Js Like Beta"
+TitleLabel.TextColor3 = RED
+TitleLabel.TextSize = 15
 TitleLabel.Font = Enum.Font.GothamBold
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.Parent = TabBar
 
+local Subtitle = Instance.new("TextLabel")
+Subtitle.Size = UDim2.new(1, -60, 0, 15)
+Subtitle.Position = UDim2.fromOffset(15, 27)
+Subtitle.BackgroundTransparency = 1
+Subtitle.Text = "CONTROL PANEL"
+Subtitle.TextColor3 = Color3.fromRGB(145, 145, 145)
+Subtitle.TextSize = 9
+Subtitle.Font = Enum.Font.GothamBold
+Subtitle.TextXAlignment = Enum.TextXAlignment.Left
+Subtitle.Parent = TabBar
+
+local CloseButton = Instance.new("TextButton")
+CloseButton.Size = UDim2.fromOffset(26, 26)
+CloseButton.Position = UDim2.new(1, -39, 0, 11)
+CloseButton.BackgroundColor3 = PANEL
+CloseButton.Text = "×"
+CloseButton.TextColor3 = RED
+CloseButton.TextSize = 19
+CloseButton.Font = Enum.Font.GothamBold
+CloseButton.AutoButtonColor = false
+CloseButton.Parent = TabBar
+corner(CloseButton, 6)
+
+makeDraggable(MainFrame, TabBar)
+
 local ContentFrame = Instance.new("Frame")
-ContentFrame.Size = UDim2.new(1, 0, 1, -40)
-ContentFrame.Position = UDim2.new(0, 0, 0, 40)
+ContentFrame.Size = UDim2.new(1, -20, 1, -58)
+ContentFrame.Position = UDim2.fromOffset(10, 53)
 ContentFrame.BackgroundTransparency = 1
 ContentFrame.Parent = MainFrame
 
--- Lógica del ESP (Spy)
-local function createSpyTag(player)
-    if player == LocalPlayer then return end
-    
-    local function setupCharacter(char)
-        if char:FindFirstChild("SpyTag") then char.SpyTag:Destroy() end
-        local head = char:WaitForChild("Head", 5)
-        if not head then return end
-        
-        local bb = Instance.new("BillboardGui")
-        bb.Name = "SpyTag"
-        bb.Size = UDim2.new(0, 150, 0, 30)
-        bb.AlwaysOnTop = true
-        bb.Adornee = head
-        bb.StudsOffset = Vector3.new(0, 1.2, 0) 
-        bb.Parent = char
-        
-        local text = Instance.new("TextLabel")
-        text.Size = UDim2.new(1, 0, 1, 0)
-        text.BackgroundTransparency = 1
-        text.Text = player.Name
-        text.TextColor3 = Color3.fromRGB(255, 50, 50) 
-        text.Font = Enum.Font.GothamBold
-        text.TextSize = 12
-        text.Parent = bb
-        
-        -- AÑADIDO: Contorno negro para legibilidad
-        local textStroke = Instance.new("UIStroke")
-        textStroke.Color = Color3.fromRGB(0, 0, 0)
-        textStroke.Thickness = 2
-        textStroke.Parent = text
-    end
+local SectionTitle = Instance.new("TextLabel")
+SectionTitle.Size = UDim2.new(1, 0, 0, 18)
+SectionTitle.BackgroundTransparency = 1
+SectionTitle.Text = "FUNCIONES"
+SectionTitle.TextColor3 = RED
+SectionTitle.TextSize = 10
+SectionTitle.Font = Enum.Font.GothamBold
+SectionTitle.TextXAlignment = Enum.TextXAlignment.Left
+SectionTitle.Parent = ContentFrame
 
-    if player.Character then task.spawn(setupCharacter, player.Character) end
-    local conn = player.CharacterAdded:Connect(setupCharacter)
-    SpyConnections[player] = conn
-end
+--==================================================
+--              PANEL WHITELIST LATERAL
+--==================================================
 
-local function removeSpyTags()
-    for player, conn in pairs(SpyConnections) do
-        if conn then conn:Disconnect() end
-        if player.Character and player.Character:FindFirstChild("SpyTag") then
-            player.Character.SpyTag:Destroy()
-        end
-    end
-    table.clear(SpyConnections)
-end
+local WhitelistFrame = Instance.new("Frame")
+WhitelistFrame.Name = "WhitelistFrame"
+WhitelistFrame.Size = UDim2.fromOffset(165, 320)
+WhitelistFrame.Position = UDim2.new(1, 8, 0, 0)
+WhitelistFrame.BackgroundColor3 = DARK
+WhitelistFrame.BorderSizePixel = 0
+WhitelistFrame.Visible = false
+WhitelistFrame.Parent = MainFrame
 
--- Creador de Toggles
+corner(WhitelistFrame, 12)
+stroke(WhitelistFrame, RED, 2)
+
+local WhitelistTitle = Instance.new("TextLabel")
+WhitelistTitle.Size = UDim2.new(1, -16, 0, 38)
+WhitelistTitle.Position = UDim2.fromOffset(9, 7)
+WhitelistTitle.BackgroundColor3 = PANEL
+WhitelistTitle.Text = "FRIENDS / WHITELIST"
+WhitelistTitle.TextColor3 = RED
+WhitelistTitle.TextSize = 10
+WhitelistTitle.Font = Enum.Font.GothamBold
+WhitelistTitle.Parent = WhitelistFrame
+corner(WhitelistTitle, 7)
+
+local PlayerList = Instance.new("ScrollingFrame")
+PlayerList.Size = UDim2.new(1, -16, 1, -55)
+PlayerList.Position = UDim2.fromOffset(8, 49)
+PlayerList.BackgroundTransparency = 1
+PlayerList.BorderSizePixel = 0
+PlayerList.ScrollBarThickness = 3
+PlayerList.CanvasSize = UDim2.new(0, 0, 0, 0)
+PlayerList.Parent = WhitelistFrame
+
+local PlayerListLayout = Instance.new("UIListLayout")
+PlayerListLayout.Padding = UDim.new(0, 5)
+PlayerListLayout.Parent = PlayerList
+
+PlayerListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    PlayerList.CanvasSize = UDim2.new(
+        0, 0, 0, PlayerListLayout.AbsoluteContentSize.Y + 5
+    )
+end)
+
+--==================================================
+--              TOGGLES
+--==================================================
+
 local function createToggle(labelName, yPos, startState, callback)
+    local container = Instance.new("Frame")
+    container.Size = UDim2.new(1, 0, 0, 39)
+    container.Position = UDim2.fromOffset(0, yPos)
+    container.BackgroundColor3 = PANEL
+    container.BorderSizePixel = 0
+    container.Parent = ContentFrame
+    corner(container, 7)
+
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(0, 180, 0, 30)
-    lbl.Position = UDim2.new(0, 20, 0, yPos)
+    lbl.Size = UDim2.new(1, -70, 1, 0)
+    lbl.Position = UDim2.fromOffset(10, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = labelName
-    lbl.TextColor3 = Color3.fromRGB(230, 230, 230)
+    lbl.TextColor3 = Color3.fromRGB(235, 235, 235)
+    lbl.TextSize = 11
+    lbl.Font = Enum.Font.GothamBold
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 14
-    lbl.Parent = ContentFrame
+    lbl.Parent = container
 
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, 45, 0, 22)
-    btn.Position = UDim2.new(0, 265, 0, yPos + 4)
-    btn.BackgroundColor3 = startState and Color3.fromRGB(200, 0, 0) or Color3.fromRGB(30, 30, 30)
+    btn.Size = UDim2.fromOffset(46, 25)
+    btn.Position = UDim2.new(1, -56, 0.5, -12)
+    btn.BackgroundColor3 = startState and RED or Color3.fromRGB(40, 40, 43)
     btn.Text = startState and "ON" or "OFF"
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 10
     btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 11
-    btn.Parent = ContentFrame
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-    
-    local btnStroke = Instance.new("UIStroke")
-    btnStroke.Color = startState and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(60, 60, 60)
-    btnStroke.Thickness = 1
-    btnStroke.Parent = btn
+    btn.AutoButtonColor = false
+    btn.Parent = container
+    corner(btn, 6)
 
     btn.MouseButton1Click:Connect(function()
         local newState = btn.Text == "OFF"
+
         btn.Text = newState and "ON" or "OFF"
-        btn.BackgroundColor3 = newState and Color3.fromRGB(200, 0, 0) or Color3.fromRGB(30, 30, 30)
-        btnStroke.Color = newState and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(60, 60, 60)
+
+        tween(btn, {
+            BackgroundColor3 = newState and RED
+                or Color3.fromRGB(40, 40, 43)
+        }, 0.18)
+
         callback(newState)
     end)
+
     return btn
 end
 
--- Toggles del Panel
-createToggle("Bloquear UI", 10, false, function(state)
-    Config.UILocked = state
-end)
+--==================================================
+--              ESP
+--==================================================
 
-createToggle("Spy (ESP)", 45, false, function(state)
-    Config.SpyEnabled = state
-    if state then
-        for _, p in ipairs(Players:GetPlayers()) do createSpyTag(p) end
-        table.insert(DropdownConnections, Players.PlayerAdded:Connect(createSpyTag))
-    else
-        removeSpyTags()
-        for _, conn in ipairs(DropdownConnections) do if conn then conn:Disconnect() end end
-        table.clear(DropdownConnections)
+local function updateSpyColors()
+    for player, data in pairs(SpyTags) do
+        if data.label then
+            data.label.TextColor3 =
+                Config.Whitelist[player.Name] and GREEN or RED
+        end
     end
-end)
+end
 
--- CORREGIDO: Ahora inicia en false para que empiece limpio al ejecutar
-createToggle("Habilitar Botón Look", 80, false, function(state)
-    Config.AimEnabled = state
-    LookButton.Visible = state
-end)
+local function createOutlinedText(parent, name)
+    local group = Instance.new("Frame")
+    group.Name = name
+    group.Size = UDim2.fromOffset(190, 38)
+    group.BackgroundTransparency = 1
+    group.Parent = parent
 
-createToggle("Mostrar Círculo FOV", 115, false, function(state)
-    Config.ShowFOV = state
-    updateFOVVisual()
-end)
+    -- Capas negras para reforzar el contorno visual.
+    local offsets = {
+        Vector2.new(-1, -1),
+        Vector2.new(0, -1),
+        Vector2.new(1, -1),
+        Vector2.new(-1, 0),
+        Vector2.new(1, 0),
+        Vector2.new(-1, 1),
+        Vector2.new(0, 1),
+        Vector2.new(1, 1)
+    }
 
--- Slider de Radio FOV
-local SliderLabel = Instance.new("TextLabel")
-SliderLabel.Size = UDim2.new(0, 120, 0, 20)
-SliderLabel.Position = UDim2.new(0, 20, 0, 160)
-SliderLabel.BackgroundTransparency = 1
-SliderLabel.Text = "Radio FOV: 150"
-SliderLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
-SliderLabel.TextXAlignment = Enum.TextXAlignment.Left
-SliderLabel.Font = Enum.Font.Gotham
-SliderLabel.TextSize = 13
-SliderLabel.Parent = ContentFrame
+    local shadows = {}
 
-local SliderBG = Instance.new("Frame")
-SliderBG.Size = UDim2.new(0, 140, 0, 6)
-SliderBG.Position = UDim2.new(0, 170, 0, 167)
-SliderBG.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
-SliderBG.Parent = ContentFrame
-Instance.new("UICorner", SliderBG).CornerRadius = UDim.new(1, 0)
-
-local SliderFill = Instance.new("Frame")
-SliderFill.Size = UDim2.new(0.35, 0, 1, 0)
-SliderFill.BackgroundColor3 = Color3.fromRGB(230, 0, 0)
-SliderFill.Parent = SliderBG
-Instance.new("UICorner", SliderFill).CornerRadius = UDim.new(1, 0)
-
-local SliderBtn = Instance.new("TextButton")
-SliderBtn.Size = UDim2.new(0, 14, 0, 14)
-SliderBtn.Position = UDim2.new(0.35, -7, 0.5, -7)
-SliderBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-SliderBtn.Text = ""
-SliderBtn.Parent = SliderBG
-Instance.new("UICorner", SliderBtn).CornerRadius = UDim.new(1, 0)
-
-local draggingSlider = false
-SliderBtn.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then draggingSlider = true end
-end)
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then draggingSlider = false end
-end)
-UserInputService.InputChanged:Connect(function(input)
-    if draggingSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local mousePos = input.Position.X
-        local sliderX = SliderBG.AbsolutePosition.X
-        local sliderWidth = SliderBG.AbsoluteSize.X
-        local percentage = math.clamp((mousePos - sliderX) / sliderWidth, 0, 1)
-        
-        SliderFill.Size = UDim2.new(percentage, 0, 1, 0)
-        SliderBtn.Position = UDim2.new(percentage, -7, 0.5, -7)
-        
-        Config.FOVSize = math.round(percentage * 390) + 10
-        SliderLabel.Text = "Radio FOV: " .. tostring(Config.FOVSize)
-        updateFOVVisual()
+    for _, offset in ipairs(offsets) do
+        local shadow = Instance.new("TextLabel")
+        shadow.Size = UDim2.fromScale(1, 1)
+        shadow.Position = UDim2.fromOffset(offset.X, offset.Y)
+        shadow.BackgroundTransparency = 1
+        shadow.TextColor3 = BLACK
+        shadow.TextSize = 12
+        shadow.Font = Enum.Font.GothamBold
+        shadow.TextWrapped = true
+        shadow.Parent = group
+        table.insert(shadows, shadow)
     end
-end)
 
--- Botón Principal "Friends v"
-local DropdownBtn = Instance.new("TextButton")
-DropdownBtn.Size = UDim2.new(0, 140, 0, 28)
-DropdownBtn.Position = UDim2.new(0, 170, 0, 200)
-DropdownBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-DropdownBtn.Text = "Friends v"
-DropdownBtn.TextColor3 = Color3.fromRGB(255, 60, 60)
-DropdownBtn.Font = Enum.Font.GothamBold
-DropdownBtn.TextSize = 13
-DropdownBtn.Parent = ContentFrame
-Instance.new("UICorner", DropdownBtn).CornerRadius = UDim.new(0, 6)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundTransparency = 1
+    label.TextColor3 = RED
+    label.TextSize = 12
+    label.Font = Enum.Font.GothamBold
+    label.TextWrapped = true
+    label.Parent = group
 
-local dropStroke = Instance.new("UIStroke")
-dropStroke.Color = Color3.fromRGB(60, 20, 20)
-dropStroke.Thickness = 1
-dropStroke.Parent = DropdownBtn
+    return group, label, shadows
+end
 
--- Ventana Desplegable del Dropdown
-local DropdownFrame = Instance.new("ScrollingFrame")
-DropdownFrame.Size = UDim2.new(0, 140, 0, 150) -- Un poco más alta para ver mejor la lista
-DropdownFrame.Position = UDim2.new(0.5, 185, 0.5, -75) -- CORRECCIÓN: Posicionada a la derecha del panel
-DropdownFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
-DropdownFrame.BorderSizePixel = 0
-DropdownFrame.Visible = false
-DropdownFrame.ZIndex = 10
-DropdownFrame.ScrollBarThickness = 4
-DropdownFrame.CanvasSize = UDim2.new(0, 0, 0, 0) 
-DropdownFrame.Parent = ScreenGui 
+local function createSpyTag(player)
+    if player == LocalPlayer then return end
 
-local frameStroke = Instance.new("UIStroke")
-frameStroke.Color = Color3.fromRGB(200, 0, 0)
-frameStroke.Thickness = 1
-frameStroke.Parent = DropdownFrame
-Instance.new("UICorner", DropdownFrame).CornerRadius = UDim.new(0, 6)
+    local function setupCharacter(char)
+        if SpyTags[player] then
+            if SpyTags[player].gui then
+                SpyTags[player].gui:Destroy()
+            end
 
-local UIList = Instance.new("UIListLayout", DropdownFrame)
-UIList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-    DropdownFrame.CanvasSize = UDim2.new(0, 0, 0, UIList.AbsoluteContentSize.Y)
-end)
+            if SpyTags[player].markerGui then
+                SpyTags[player].markerGui:Destroy()
+            end
+        end
 
--- Función para refrescar la lista de jugadores
+        local root = char:WaitForChild("HumanoidRootPart", 5)
+        local humanoid = char:WaitForChild("Humanoid", 5)
+
+        if not root or not humanoid then return end
+        if not Config.SpyEnabled then return end
+
+        -- TEXTO EN PANTALLA INDEPENDIENTE DEL MARCADOR
+
+        local textGroup, textLabel, shadows =
+            createOutlinedText(ScreenGui, "SpyText_" .. player.Name)
+
+        textGroup.Visible = false
+
+        -- MARCADOR SOBRE EL PERSONAJE
+
+        local markerGui = Instance.new("BillboardGui")
+        markerGui.Name = "SpyMarker"
+        markerGui.Size = UDim2.fromOffset(16, 16)
+        markerGui.AlwaysOnTop = true
+        markerGui.Adornee = root
+        markerGui.Parent = char
+
+        local marker = Instance.new("Frame")
+        marker.Size = UDim2.fromScale(1, 1)
+        marker.BackgroundColor3 = RED
+        marker.BorderSizePixel = 0
+        marker.Parent = markerGui
+        corner(marker, 100)
+        stroke(marker, BLACK, 3)
+
+        SpyTags[player] = {
+            gui = textGroup,
+            label = textLabel,
+            shadows = shadows,
+            markerGui = markerGui,
+            marker = marker,
+            root = root,
+            humanoid = humanoid
+        }
+    end
+
+    if player.Character then
+        task.spawn(setupCharacter, player.Character)
+    end
+
+    SpyConnections[player] = player.CharacterAdded:Connect(function(char)
+        task.spawn(setupCharacter, char)
+    end)
+end
+
+local function removeSpyTags()
+    for _, data in pairs(SpyTags) do
+        if data.gui then
+            data.gui:Destroy()
+        end
+
+        if data.markerGui then
+            data.markerGui:Destroy()
+        end
+    end
+
+    for _, conn in pairs(SpyConnections) do
+        if conn then
+            conn:Disconnect()
+        end
+    end
+
+    table.clear(SpyTags)
+    table.clear(SpyConnections)
+end
+
+--==================================================
+--              LISTA DE JUGADORES
+--==================================================
+
 local function RefreshWhitelistDropdown()
-    for _, item in ipairs(DropdownFrame:GetChildren()) do if item:IsA("TextButton") then item:Destroy() end end
+    for _, item in ipairs(PlayerList:GetChildren()) do
+        if item:IsA("TextButton") then
+            item:Destroy()
+        end
+    end
 
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
+            local enabled = Config.Whitelist[player.Name] == true
+
             local item = Instance.new("TextButton")
-            item.Size = UDim2.new(1, 0, 0, 25)
-            item.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+            item.Size = UDim2.new(1, -3, 0, 32)
+            item.BackgroundColor3 = PANEL
             item.BorderSizePixel = 0
-            item.Text = " " .. player.Name
-            item.ZIndex = 11
-            item.TextColor3 = Config.Whitelist[player.Name] and Color3.fromRGB(0, 255, 100) or Color3.fromRGB(200, 200, 200)
-            item.Font = Config.Whitelist[player.Name] and Enum.Font.GothamBold or Enum.Font.Gotham
+            item.Text = "  " .. player.Name
+            item.TextColor3 = enabled and GREEN
+                or Color3.fromRGB(210, 210, 210)
+            item.TextSize = 10
+            item.Font = enabled and Enum.Font.GothamBold
+                or Enum.Font.Gotham
             item.TextXAlignment = Enum.TextXAlignment.Left
-            item.TextSize = 11
-            item.Parent = DropdownFrame
+            item.AutoButtonColor = false
+            item.Parent = PlayerList
+            corner(item, 6)
 
             item.MouseButton1Click:Connect(function()
                 if Config.Whitelist[player.Name] then
                     Config.Whitelist[player.Name] = nil
-                    item.TextColor3 = Color3.fromRGB(200, 200, 200)
-                    item.Font = Enum.Font.Gotham
                 else
                     Config.Whitelist[player.Name] = true
-                    item.TextColor3 = Color3.fromRGB(0, 255, 100)
-                    item.Font = Enum.Font.GothamBold
                 end
+
+                RefreshWhitelistDropdown()
+                updateSpyColors()
             end)
         end
     end
 end
 
-DropdownBtn.MouseButton1Click:Connect(function()
-    DropdownFrame.Visible = not DropdownFrame.Visible
-    if DropdownFrame.Visible then RefreshWhitelistDropdown() end
-end)
+--==================================================
+--              CONTROLES DEL PANEL
+--==================================================
 
-MainToggleButton.MouseButton1Click:Connect(function()
-    MainFrame.Visible = not MainFrame.Visible
-    if not MainFrame.Visible then 
-        DropdownFrame.Visible = false 
+createToggle("Spy / ESP", 24, false, function(state)
+    Config.SpyEnabled = state
+
+    if state then
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                createSpyTag(player)
+            end
+        end
+    else
+        removeSpyTags()
     end
 end)
 
--- Lógica de adquisición de objetivos
+createToggle("Habilitar Look", 69, false, function(state)
+    Config.AimEnabled = state
+    LookButton.Visible = state
+
+    if not state then
+        LookActive = false
+        currentLookTarget = nil
+        LookButton.BackgroundColor3 = DARK
+        LookButton.TextColor3 = RED
+    end
+end)
+
+createToggle("Mostrar FOV", 114, false, function(state)
+    Config.ShowFOV = state
+    updateFOVVisual()
+end)
+
+--==================================================
+--              SLIDER FOV
+--==================================================
+
+local SliderLabel = Instance.new("TextLabel")
+SliderLabel.Size = UDim2.new(1, 0, 0, 20)
+SliderLabel.Position = UDim2.fromOffset(4, 161)
+SliderLabel.BackgroundTransparency = 1
+SliderLabel.Text = "RADIO FOV: 150"
+SliderLabel.TextColor3 = Color3.fromRGB(210, 210, 210)
+SliderLabel.TextSize = 10
+SliderLabel.Font = Enum.Font.GothamBold
+SliderLabel.TextXAlignment = Enum.TextXAlignment.Left
+SliderLabel.Parent = ContentFrame
+
+local SliderBG = Instance.new("Frame")
+SliderBG.Size = UDim2.new(1, -10, 0, 6)
+SliderBG.Position = UDim2.fromOffset(5, 188)
+SliderBG.BackgroundColor3 = Color3.fromRGB(48, 48, 51)
+SliderBG.Parent = ContentFrame
+corner(SliderBG, 10)
+
+local SliderFill = Instance.new("Frame")
+SliderFill.Size = UDim2.new(
+    (Config.FOVSize - 10) / 390, 0, 1, 0
+)
+SliderFill.BackgroundColor3 = RED
+SliderFill.Parent = SliderBG
+corner(SliderFill, 10)
+
+local SliderBtn = Instance.new("TextButton")
+SliderBtn.Size = UDim2.fromOffset(17, 17)
+SliderBtn.Position = UDim2.new(
+    (Config.FOVSize - 10) / 390, -8, 0.5, -8
+)
+SliderBtn.BackgroundColor3 = RED
+SliderBtn.Text = ""
+SliderBtn.AutoButtonColor = false
+SliderBtn.Parent = SliderBG
+corner(SliderBtn, 20)
+stroke(SliderBtn, Color3.fromRGB(255, 100, 100), 1)
+
+local sliderDragging = false
+local sliderInput
+
+local function updateSlider(positionX)
+    local percentage = math.clamp(
+        (positionX - SliderBG.AbsolutePosition.X)
+        / SliderBG.AbsoluteSize.X,
+        0, 1
+    )
+
+    SliderFill.Size = UDim2.new(percentage, 0, 1, 0)
+    SliderBtn.Position = UDim2.new(percentage, -8, 0.5, -8)
+
+    Config.FOVSize = math.round(percentage * 390) + 10
+    SliderLabel.Text = "RADIO FOV: " .. Config.FOVSize
+
+    updateFOVVisual()
+end
+
+SliderBG.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+
+        sliderDragging = true
+        sliderInput = input
+        updateSlider(input.Position.X)
+    end
+end)
+
+SliderBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+
+        sliderDragging = true
+        sliderInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if not sliderDragging then return end
+
+    if input == sliderInput
+    or (
+        sliderInput
+        and sliderInput.UserInputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseMovement
+    ) then
+        updateSlider(input.Position.X)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input == sliderInput
+    or input.UserInputType == Enum.UserInputType.MouseButton1 then
+
+        sliderDragging = false
+        sliderInput = nil
+    end
+end)
+
+--==================================================
+--              BOTÓN WHITELIST
+--==================================================
+
+local DropdownBtn = Instance.new("TextButton")
+DropdownBtn.Size = UDim2.new(1, 0, 0, 35)
+DropdownBtn.Position = UDim2.fromOffset(0, 211)
+DropdownBtn.BackgroundColor3 = PANEL
+DropdownBtn.Text = "  FRIENDS / WHITELIST     ›"
+DropdownBtn.TextColor3 = RED
+DropdownBtn.TextSize = 10
+DropdownBtn.Font = Enum.Font.GothamBold
+DropdownBtn.TextXAlignment = Enum.TextXAlignment.Left
+DropdownBtn.AutoButtonColor = false
+DropdownBtn.Parent = ContentFrame
+corner(DropdownBtn, 7)
+
+DropdownBtn.MouseButton1Click:Connect(function()
+    WhitelistFrame.Visible = not WhitelistFrame.Visible
+
+    if WhitelistFrame.Visible then
+        RefreshWhitelistDropdown()
+        DropdownBtn.Text = "  FRIENDS / WHITELIST     ‹"
+    else
+        DropdownBtn.Text = "  FRIENDS / WHITELIST     ›"
+    end
+end)
+
+--==================================================
+--              JUGADORES
+--==================================================
+
+Players.PlayerAdded:Connect(function(player)
+    if Config.SpyEnabled then
+        createSpyTag(player)
+    end
+
+    if WhitelistFrame.Visible then
+        RefreshWhitelistDropdown()
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    if SpyTags[player] then
+        SpyTags[player].gui:Destroy()
+        SpyTags[player].markerGui:Destroy()
+        SpyTags[player] = nil
+    end
+
+    if SpyConnections[player] then
+        SpyConnections[player]:Disconnect()
+        SpyConnections[player] = nil
+    end
+
+    Config.Whitelist[player.Name] = nil
+
+    if WhitelistFrame.Visible then
+        RefreshWhitelistDropdown()
+    end
+end)
+
+--==================================================
+--              ACTUALIZACIÓN ESP
+--==================================================
+
+RunService.RenderStepped:Connect(function()
+    for player, data in pairs(SpyTags) do
+        if data.root and data.root.Parent
+        and data.humanoid and data.humanoid.Parent then
+
+            local distance = (
+                Camera.CFrame.Position - data.root.Position
+            ).Magnitude
+
+            local health = math.floor(
+                (data.humanoid.Health / data.humanoid.MaxHealth) * 100
+            )
+
+            local color = Config.Whitelist[player.Name] and GREEN or RED
+
+            data.label.Text = string.format(
+                "%s\n%d%% | %d Studs",
+                player.Name,
+                health,
+                math.floor(distance)
+            )
+
+            data.label.TextColor3 = color
+
+            for _, shadow in ipairs(data.shadows) do
+                shadow.Text = data.label.Text
+            end
+
+            data.marker.BackgroundColor3 = color
+
+            -- Tamaño del punto según distancia.
+
+            local markerSize = math.clamp(
+                450 / math.max(distance, 1),
+                5,
+                16
+            )
+
+            data.markerGui.Size = UDim2.fromOffset(
+                markerSize,
+                markerSize
+            )
+
+            -- Posición del texto independiente del marcador.
+            -- Mantiene una separación fija en píxeles.
+
+            local screenPosition, onScreen =
+                Camera:WorldToViewportPoint(data.root.Position)
+
+            if onScreen and screenPosition.Z > 0 then
+                local textBottom =
+                    screenPosition.Y - markerSize / 2 - 9
+
+                data.gui.Position = UDim2.fromOffset(
+                    screenPosition.X - 95,
+                    textBottom - 38
+                )
+
+                data.gui.Visible = true
+            else
+                data.gui.Visible = false
+            end
+        else
+            data.gui.Visible = false
+        end
+    end
+end)
+
+--==================================================
+--              ADQUISICIÓN DE OBJETIVOS
+--==================================================
+
 local function getTargetInFOV()
     local closestPart = nil
     local shortestDistance = math.huge
-    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+    local screenCenter = Vector2.new(
+        Camera.ViewportSize.X / 2,
+        Camera.ViewportSize.Y / 2
+    )
 
     for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and not Config.Whitelist[player.Name] then
+        if player ~= LocalPlayer
+        and not Config.Whitelist[player.Name] then
+
             local char = player.Character
-            if char and char:FindFirstChild("Humanoid") and char.Humanoid.Health > 0 and (not char:FindFirstChild("BodyEffects") or (char:FindFirstChild("BodyEffects") and not char.BodyEffects:FindFirstChild("K.O") or char.BodyEffects["K.O"].Value == false)) then
+
+            if char then
+                local humanoid = char:FindFirstChild("Humanoid")
                 local targetPart = char:FindFirstChild("Head")
-                if targetPart then
-                    local vector, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
-                    if onScreen then
-                        local distance = (Vector2.new(vector.X, vector.Y) - screenCenter).Magnitude
-                        
-                        if distance <= Config.FOVSize and distance < shortestDistance then
-                            shortestDistance = distance
-                            closestPart = targetPart
+
+                if humanoid and targetPart and humanoid.Health > 0 then
+                    local bodyEffects = char:FindFirstChild("BodyEffects")
+                    local ko = bodyEffects and bodyEffects:FindFirstChild("K.O")
+
+                    if not ko or ko.Value == false then
+                        local vector, onScreen =
+                            Camera:WorldToViewportPoint(targetPart.Position)
+
+                        if onScreen then
+                            local distance = (
+                                Vector2.new(vector.X, vector.Y) - screenCenter
+                            ).Magnitude
+
+                            if distance <= Config.FOVSize
+                            and distance < shortestDistance then
+
+                                shortestDistance = distance
+                                closestPart = targetPart
+                            end
                         end
                     end
                 end
             end
         end
     end
+
     return closestPart
 end
 
--- Sistema Look (Aimlock)
+--==================================================
+--              SISTEMA LOOK
+--==================================================
+
 RunService.RenderStepped:Connect(function()
-    if LookActive and currentLookTarget and currentLookTarget.Parent and currentLookTarget.Parent:FindFirstChild("Humanoid") and currentLookTarget.Parent.Humanoid.Health > 0 then
-        Camera.CFrame = CFrame.new(Camera.CFrame.Position, currentLookTarget.Position)
+    if LookActive and currentLookTarget
+    and currentLookTarget.Parent then
+
+        local humanoid =
+            currentLookTarget.Parent:FindFirstChild("Humanoid")
+
+        if humanoid and humanoid.Health > 0 then
+            Camera.CFrame = CFrame.new(
+                Camera.CFrame.Position,
+                currentLookTarget.Position
+            )
+        else
+            LookActive = false
+            currentLookTarget = nil
+            LookButton.BackgroundColor3 = DARK
+            LookButton.TextColor3 = RED
+        end
     end
 end)
 
 LookButton.MouseButton1Click:Connect(function()
+    if not Config.AimEnabled then return end
+
     LookActive = not LookActive
+
     if LookActive then
-        local target = getTargetInFOV() 
+        local target = getTargetInFOV()
+
         if target then
             currentLookTarget = target
-            LookButton.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
-            LookButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+            tween(LookButton, {
+                BackgroundColor3 = Color3.fromRGB(180, 0, 0),
+                TextColor3 = Color3.fromRGB(255, 255, 255)
+            }, 0.15)
         else
             LookActive = false
-            LookButton.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
-            LookButton.TextColor3 = Color3.fromRGB(255, 50, 50)
             currentLookTarget = nil
         end
-    else
-        LookButton.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
-        LookButton.TextColor3 = Color3.fromRGB(255, 50, 50)
+    end
+
+    if not LookActive then
         currentLookTarget = nil
+
+        tween(LookButton, {
+            BackgroundColor3 = DARK,
+            TextColor3 = RED
+        }, 0.15)
     end
 end)
 
+--==================================================
+--              CONTROLES PRINCIPALES
+--==================================================
+
+MainToggleButton.MouseButton1Click:Connect(function()
+    MainFrame.Visible = not MainFrame.Visible
+
+    if not MainFrame.Visible then
+        WhitelistFrame.Visible = false
+        DropdownBtn.Text = "  FRIENDS / WHITELIST     ›"
+    end
+end)
+
+CloseButton.MouseButton1Click:Connect(function()
+    MainFrame.Visible = false
+    WhitelistFrame.Visible = false
+    DropdownBtn.Text = "  FRIENDS / WHITELIST     ›"
+end)
+
+--==================================================
+--              INICIALIZACIÓN
+--==================================================
+
 updateFOVVisual()
+
+        
