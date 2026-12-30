@@ -1,4 +1,3 @@
-
 --==================================================
 --              JS LIKE BETA
 --==================================================
@@ -25,6 +24,8 @@ local currentLookTarget = nil
 local SpyTags = {}
 local SpyConnections = {}
 local SpyCreating = {}
+local SpyGeneration = 0
+local SpyScanTimer = 0
 
 local RED = Color3.fromRGB(255, 35, 45)
 local GREEN = Color3.fromRGB(40, 255, 100)
@@ -407,6 +408,7 @@ local function createOutlinedText(parent, name)
     group.Parent = parent
 
     -- Capas negras para reforzar el contorno visual.
+
     local offsets = {
         Vector2.new(-1, -1),
         Vector2.new(0, -1),
@@ -445,30 +447,133 @@ local function createOutlinedText(parent, name)
     return group, label, shadows
 end
 
+--==================================================
+--              CREACIÓN Y DETECCIÓN SPY
+--==================================================
+
 local function createSpyTag(player)
+
     if player == LocalPlayer then return end
+    if not Config.SpyEnabled then return end
+    if player.Parent ~= Players then return end
 
-    local function setupCharacter(char)
-        if SpyTags[player] then
-            if SpyTags[player].gui then
-                SpyTags[player].gui:Destroy()
-            end
+    -- Evita conexiones duplicadas.
 
-            if SpyTags[player].markerGui then
-                SpyTags[player].markerGui:Destroy()
-            end
-        end
+    if not SpyConnections[player] then
+
+        SpyConnections[player] = player.CharacterAdded:Connect(function(char)
+
+            if not Config.SpyEnabled then return end
+
+            task.spawn(function()
+
+                if player.Parent == Players then
+
+                    local oldData = SpyTags[player]
+
+                    if oldData then
+                        if oldData.gui then
+                            oldData.gui:Destroy()
+                        end
+
+                        if oldData.markerGui then
+                            oldData.markerGui:Destroy()
+                        end
+
+                        SpyTags[player] = nil
+                    end
+
+                    SpyCreating[player] = nil
+
+                    createSpyTag(player)
+
+                end
+
+            end)
+
+        end)
+
+    end
+
+    local char = player.Character
+
+    if not char then return end
+
+    -- Evita reconstrucciones innecesarias.
+
+    local existing = SpyTags[player]
+
+    if existing
+    and existing.character == char
+    and existing.gui
+    and existing.gui.Parent
+    and existing.markerGui
+    and existing.markerGui.Parent then
+
+        return
+    end
+
+    -- Evita dos procesos simultáneos para el mismo personaje.
+
+    if SpyCreating[player] == char then
+        return
+    end
+
+    SpyCreating[player] = char
+
+    local generation = SpyGeneration
+
+    task.spawn(function()
 
         local root = char:WaitForChild("HumanoidRootPart", 5)
         local humanoid = char:WaitForChild("Humanoid", 5)
 
-        if not root or not humanoid then return end
-        if not Config.SpyEnabled then return end
+        -- Comprueba que el jugador y el personaje sigan siendo válidos.
+
+        if not root or not humanoid then
+            if SpyCreating[player] == char then
+                SpyCreating[player] = nil
+            end
+            return
+        end
+
+        if not Config.SpyEnabled
+        or generation ~= SpyGeneration
+        or player.Parent ~= Players
+        or player.Character ~= char then
+
+            if SpyCreating[player] == char then
+                SpyCreating[player] = nil
+            end
+
+            return
+        end
+
+        -- Elimina etiquetas anteriores si existen.
+
+        local oldData = SpyTags[player]
+
+        if oldData then
+
+            if oldData.gui then
+                oldData.gui:Destroy()
+            end
+
+            if oldData.markerGui then
+                oldData.markerGui:Destroy()
+            end
+
+            SpyTags[player] = nil
+
+        end
 
         -- TEXTO EN PANTALLA INDEPENDIENTE DEL MARCADOR
 
         local textGroup, textLabel, shadows =
-            createOutlinedText(ScreenGui, "SpyText_" .. player.Name)
+            createOutlinedText(
+                ScreenGui,
+                "SpyText_" .. player.Name
+            )
 
         textGroup.Visible = false
 
@@ -486,8 +591,11 @@ local function createSpyTag(player)
         marker.BackgroundColor3 = RED
         marker.BorderSizePixel = 0
         marker.Parent = markerGui
+
         corner(marker, 100)
         stroke(marker, BLACK, 3)
+
+        -- REGISTRO DEL JUGADOR
 
         SpyTags[player] = {
             gui = textGroup,
@@ -496,21 +604,26 @@ local function createSpyTag(player)
             markerGui = markerGui,
             marker = marker,
             root = root,
-            humanoid = humanoid
+            humanoid = humanoid,
+            character = char
         }
-    end
 
-    if player.Character then
-        task.spawn(setupCharacter, player.Character)
-    end
+        SpyCreating[player] = nil
 
-    SpyConnections[player] = player.CharacterAdded:Connect(function(char)
-        task.spawn(setupCharacter, char)
     end)
+
 end
 
+--==================================================
+--              LIMPIEZA SPY
+--==================================================
+
 local function removeSpyTags()
+
+    SpyGeneration = SpyGeneration + 1
+
     for _, data in pairs(SpyTags) do
+
         if data.gui then
             data.gui:Destroy()
         end
@@ -518,16 +631,23 @@ local function removeSpyTags()
         if data.markerGui then
             data.markerGui:Destroy()
         end
+
     end
 
     for _, conn in pairs(SpyConnections) do
+
         if conn then
             conn:Disconnect()
         end
+
     end
 
     table.clear(SpyTags)
     table.clear(SpyConnections)
+    table.clear(SpyCreating)
+
+    SpyScanTimer = 0
+
 end
 
 --==================================================
@@ -535,14 +655,19 @@ end
 --==================================================
 
 local function RefreshWhitelistDropdown()
+
     for _, item in ipairs(PlayerList:GetChildren()) do
+
         if item:IsA("TextButton") then
             item:Destroy()
         end
+
     end
 
     for _, player in ipairs(Players:GetPlayers()) do
+
         if player ~= LocalPlayer then
+
             local enabled = Config.Whitelist[player.Name] == true
 
             local item = Instance.new("TextButton")
@@ -550,17 +675,23 @@ local function RefreshWhitelistDropdown()
             item.BackgroundColor3 = PANEL
             item.BorderSizePixel = 0
             item.Text = "  " .. player.Name
+
             item.TextColor3 = enabled and GREEN
                 or Color3.fromRGB(210, 210, 210)
+
             item.TextSize = 10
+
             item.Font = enabled and Enum.Font.GothamBold
                 or Enum.Font.Gotham
+
             item.TextXAlignment = Enum.TextXAlignment.Left
             item.AutoButtonColor = false
             item.Parent = PlayerList
+
             corner(item, 6)
 
             item.MouseButton1Click:Connect(function()
+
                 if Config.Whitelist[player.Name] then
                     Config.Whitelist[player.Name] = nil
                 else
@@ -569,9 +700,13 @@ local function RefreshWhitelistDropdown()
 
                 RefreshWhitelistDropdown()
                 updateSpyColors()
+
             end)
+
         end
+
     end
+
 end
 
 --==================================================
@@ -579,34 +714,50 @@ end
 --==================================================
 
 createToggle("Spy / ESP", 24, false, function(state)
+
     Config.SpyEnabled = state
 
     if state then
+
+        SpyScanTimer = 0
+
         for _, player in ipairs(Players:GetPlayers()) do
+
             if player ~= LocalPlayer then
                 createSpyTag(player)
             end
+
         end
+
     else
+
         removeSpyTags()
+
     end
+
 end)
 
 createToggle("Habilitar Look", 69, false, function(state)
+
     Config.AimEnabled = state
     LookButton.Visible = state
 
     if not state then
+
         LookActive = false
         currentLookTarget = nil
         LookButton.BackgroundColor3 = DARK
         LookButton.TextColor3 = RED
+
     end
+
 end)
 
 createToggle("Mostrar FOV", 114, false, function(state)
+
     Config.ShowFOV = state
     updateFOVVisual()
+
 end)
 
 --==================================================
@@ -655,6 +806,7 @@ local sliderDragging = false
 local sliderInput
 
 local function updateSlider(positionX)
+
     local percentage = math.clamp(
         (positionX - SliderBG.AbsolutePosition.X)
         / SliderBG.AbsoluteSize.X,
@@ -668,28 +820,36 @@ local function updateSlider(positionX)
     SliderLabel.Text = "RADIO FOV: " .. Config.FOVSize
 
     updateFOVVisual()
+
 end
 
 SliderBG.InputBegan:Connect(function(input)
+
     if input.UserInputType == Enum.UserInputType.MouseButton1
     or input.UserInputType == Enum.UserInputType.Touch then
 
         sliderDragging = true
         sliderInput = input
         updateSlider(input.Position.X)
+
     end
+
 end)
 
 SliderBtn.InputBegan:Connect(function(input)
+
     if input.UserInputType == Enum.UserInputType.MouseButton1
     or input.UserInputType == Enum.UserInputType.Touch then
 
         sliderDragging = true
         sliderInput = input
+
     end
+
 end)
 
 UserInputService.InputChanged:Connect(function(input)
+
     if not sliderDragging then return end
 
     if input == sliderInput
@@ -698,23 +858,28 @@ UserInputService.InputChanged:Connect(function(input)
         and sliderInput.UserInputType == Enum.UserInputType.MouseButton1
         and input.UserInputType == Enum.UserInputType.MouseMovement
     ) then
+
         updateSlider(input.Position.X)
+
     end
+
 end)
 
 UserInputService.InputEnded:Connect(function(input)
+
     if input == sliderInput
     or input.UserInputType == Enum.UserInputType.MouseButton1 then
 
         sliderDragging = false
         sliderInput = nil
+
     end
+
 end)
 
 --==================================================
 --              BOTÓN WHITELIST
 --==================================================
-
 local DropdownBtn = Instance.new("TextButton")
 DropdownBtn.Size = UDim2.new(1, 0, 0, 35)
 DropdownBtn.Position = UDim2.fromOffset(0, 211)
@@ -726,17 +891,24 @@ DropdownBtn.Font = Enum.Font.GothamBold
 DropdownBtn.TextXAlignment = Enum.TextXAlignment.Left
 DropdownBtn.AutoButtonColor = false
 DropdownBtn.Parent = ContentFrame
+
 corner(DropdownBtn, 7)
 
 DropdownBtn.MouseButton1Click:Connect(function()
+
     WhitelistFrame.Visible = not WhitelistFrame.Visible
 
     if WhitelistFrame.Visible then
+
         RefreshWhitelistDropdown()
         DropdownBtn.Text = "  FRIENDS / WHITELIST     ‹"
+
     else
+
         DropdownBtn.Text = "  FRIENDS / WHITELIST     ›"
+
     end
+
 end)
 
 --==================================================
@@ -744,6 +916,7 @@ end)
 --==================================================
 
 Players.PlayerAdded:Connect(function(player)
+
     if Config.SpyEnabled then
         createSpyTag(player)
     end
@@ -751,33 +924,89 @@ Players.PlayerAdded:Connect(function(player)
     if WhitelistFrame.Visible then
         RefreshWhitelistDropdown()
     end
+
 end)
 
 Players.PlayerRemoving:Connect(function(player)
+
     if SpyTags[player] then
-        SpyTags[player].gui:Destroy()
-        SpyTags[player].markerGui:Destroy()
+
+        if SpyTags[player].gui then
+            SpyTags[player].gui:Destroy()
+        end
+
+        if SpyTags[player].markerGui then
+            SpyTags[player].markerGui:Destroy()
+        end
+
         SpyTags[player] = nil
+
     end
 
     if SpyConnections[player] then
+
         SpyConnections[player]:Disconnect()
         SpyConnections[player] = nil
+
     end
+
+    SpyCreating[player] = nil
 
     Config.Whitelist[player.Name] = nil
 
     if WhitelistFrame.Visible then
         RefreshWhitelistDropdown()
     end
+
 end)
 
 --==================================================
 --              ACTUALIZACIÓN ESP
 --==================================================
+RunService.RenderStepped:Connect(function(deltaTime)
 
-RunService.RenderStepped:Connect(function()
+    -- DETECCIÓN AUTOMÁTICA Y CONSTANTE DE JUGADORES
+
+    if Config.SpyEnabled then
+
+        SpyScanTimer = SpyScanTimer + deltaTime
+
+        if SpyScanTimer >= 0.5 then
+
+            SpyScanTimer = 0
+
+            for _, player in ipairs(Players:GetPlayers()) do
+
+                if player ~= LocalPlayer then
+
+                    local data = SpyTags[player]
+                    local character = player.Character
+
+                    local needsDetection =
+                        not data
+                        or not character
+                        or data.character ~= character
+                        or not data.gui
+                        or not data.gui.Parent
+                        or not data.markerGui
+                        or not data.markerGui.Parent
+
+                    if needsDetection then
+                        createSpyTag(player)
+                    end
+
+                end
+
+            end
+
+        end
+
+    end
+
+    -- ACTUALIZACIÓN VISUAL ORIGINAL
+
     for player, data in pairs(SpyTags) do
+
         if data.root and data.root.Parent
         and data.humanoid and data.humanoid.Parent then
 
@@ -820,12 +1049,11 @@ RunService.RenderStepped:Connect(function()
             )
 
             -- Posición del texto independiente del marcador.
-            -- Mantiene una separación fija en píxeles.
-
-            local screenPosition, onScreen =
+local screenPosition, onScreen =
                 Camera:WorldToViewportPoint(data.root.Position)
 
             if onScreen and screenPosition.Z > 0 then
+
                 local textBottom =
                     screenPosition.Y - markerSize / 2 - 9
 
@@ -835,13 +1063,21 @@ RunService.RenderStepped:Connect(function()
                 )
 
                 data.gui.Visible = true
+
             else
+
                 data.gui.Visible = false
+
             end
+
         else
+
             data.gui.Visible = false
+
         end
+
     end
+
 end)
 
 --==================================================
@@ -849,6 +1085,7 @@ end)
 --==================================================
 
 local function getTargetInFOV()
+
     local closestPart = nil
     local shortestDistance = math.huge
 
@@ -858,24 +1095,29 @@ local function getTargetInFOV()
     )
 
     for _, player in ipairs(Players:GetPlayers()) do
+
         if player ~= LocalPlayer
         and not Config.Whitelist[player.Name] then
 
             local char = player.Character
 
             if char then
+
                 local humanoid = char:FindFirstChild("Humanoid")
                 local targetPart = char:FindFirstChild("Head")
 
                 if humanoid and targetPart and humanoid.Health > 0 then
+
                     local bodyEffects = char:FindFirstChild("BodyEffects")
                     local ko = bodyEffects and bodyEffects:FindFirstChild("K.O")
 
                     if not ko or ko.Value == false then
+
                         local vector, onScreen =
                             Camera:WorldToViewportPoint(targetPart.Position)
 
                         if onScreen then
+
                             local distance = (
                                 Vector2.new(vector.X, vector.Y) - screenCenter
                             ).Magnitude
@@ -885,22 +1127,30 @@ local function getTargetInFOV()
 
                                 shortestDistance = distance
                                 closestPart = targetPart
+
                             end
+
                         end
+
                     end
+
                 end
+
             end
+
         end
+
     end
 
     return closestPart
+
 end
 
 --==================================================
 --              SISTEMA LOOK
 --==================================================
-
 RunService.RenderStepped:Connect(function()
+
     if LookActive and currentLookTarget
     and currentLookTarget.Parent then
 
@@ -908,67 +1158,88 @@ RunService.RenderStepped:Connect(function()
             currentLookTarget.Parent:FindFirstChild("Humanoid")
 
         if humanoid and humanoid.Health > 0 then
+
             Camera.CFrame = CFrame.new(
                 Camera.CFrame.Position,
                 currentLookTarget.Position
             )
+
         else
+
             LookActive = false
             currentLookTarget = nil
             LookButton.BackgroundColor3 = DARK
             LookButton.TextColor3 = RED
+
         end
+
     end
+
 end)
 
 LookButton.MouseButton1Click:Connect(function()
+
     if not Config.AimEnabled then return end
 
     LookActive = not LookActive
 
     if LookActive then
+
         local target = getTargetInFOV()
 
         if target then
+
             currentLookTarget = target
 
             tween(LookButton, {
                 BackgroundColor3 = Color3.fromRGB(180, 0, 0),
                 TextColor3 = Color3.fromRGB(255, 255, 255)
             }, 0.15)
+
         else
+
             LookActive = false
             currentLookTarget = nil
+
         end
+
     end
 
     if not LookActive then
+
         currentLookTarget = nil
 
         tween(LookButton, {
             BackgroundColor3 = DARK,
             TextColor3 = RED
         }, 0.15)
+
     end
+
 end)
 
 --==================================================
 --              CONTROLES PRINCIPALES
 --==================================================
-
 MainToggleButton.MouseButton1Click:Connect(function()
+
     MainFrame.Visible = not MainFrame.Visible
 
     if not MainFrame.Visible then
+
         WhitelistFrame.Visible = false
         DropdownBtn.Text = "  FRIENDS / WHITELIST     ›"
+
     end
+
 end)
 
 CloseButton.MouseButton1Click:Connect(function()
+
     MainFrame.Visible = false
     WhitelistFrame.Visible = false
     DropdownBtn.Text = "  FRIENDS / WHITELIST     ›"
+
 end)
 
 --==================================================
@@ -976,5 +1247,3 @@ end)
 --==================================================
 
 updateFOVVisual()
-
-        
