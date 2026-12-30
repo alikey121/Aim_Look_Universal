@@ -24,6 +24,7 @@ local LookActive = false
 local currentLookTarget = nil
 local SpyTags = {}
 local SpyConnections = {}
+local SpyCreating = {}
 
 local RED = Color3.fromRGB(255, 35, 45)
 local GREEN = Color3.fromRGB(40, 255, 100)
